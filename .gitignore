@@ -1,0 +1,18 @@
+# Environments
+venv/
+.env
+
+# Data and Models
+data/
+*.pth
+*.pt
+*.h5
+*.weights
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Jupyter
+.ipynb_checkpoints

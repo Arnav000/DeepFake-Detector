@@ -1,0 +1,8 @@
+torch
+torchvision
+torchaudio
+streamlit
+pandas
+scikit-learn
+Pillow
+tqdm
