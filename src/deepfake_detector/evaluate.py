@@ -1,4 +1,5 @@
 import argparse
+import csv
 import json
 from pathlib import Path
 
@@ -106,10 +107,25 @@ def bootstrap_intervals(labels, probs, n_boot=1000, seed=0, threshold=0.5):
     }
 
 
-def save_report(labels, probs, metrics, out_dir, uncalibrated_probs=None):
-    """Write metrics.json, results.md and the confusion-matrix, ROC and reliability plots to out_dir."""
+def sample_paths(loader):
+    """Image paths in the order an unshuffled loader yields them."""
+    return [path for path, _ in loader.dataset.samples]
+
+
+def save_predictions(paths, labels, probs, path):
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f)
+        writer.writerow(["path", "label", "prob_fake"])
+        writer.writerows(zip(paths, (int(label) for label in labels), (f"{p:.6f}" for p in probs), strict=True))
+
+
+def save_report(labels, probs, metrics, out_dir, uncalibrated_probs=None, paths=None):
+    """Write metrics.json, results.md, the confusion-matrix, ROC and reliability plots, and, when paths
+    are given, predictions.csv with one row per image."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+    if paths is not None:
+        save_predictions(paths, labels, probs, out_dir / "predictions.csv")
     (out_dir / "metrics.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")
     (out_dir / "results.md").write_text(markdown_table(metrics), encoding="utf-8")
 
@@ -208,7 +224,7 @@ def main():
     labels, logits, _ = predict(model, loader, device, desc=args.split)
     probs = to_probs(logits, info["temperature"])
     metrics = {**compute_metrics(labels, probs), **bootstrap_intervals(labels, probs)}
-    save_report(labels, probs, metrics, args.out_dir)
+    save_report(labels, probs, metrics, args.out_dir, paths=sample_paths(loader))
     print(format_metrics(metrics))
     print(f"Report written to {args.out_dir}")
 

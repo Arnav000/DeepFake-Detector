@@ -1,4 +1,6 @@
+import csv
 import json
+from pathlib import Path
 
 from deepfake_detector import train
 from deepfake_detector.model import DeepfakeDetector, load_checkpoint
@@ -25,6 +27,10 @@ def test_training_run_writes_checkpoint_and_report(kaggle_data, tmp_path, monkey
     assert metrics["num_images"] == 8
     assert len(json.loads((out_dir / "history.json").read_text())) == 1
     assert (out_dir / "reliability.png").exists()
+    rows = list(csv.DictReader((out_dir / "predictions.csv").open(encoding="utf-8")))
+    assert len(rows) == 8
+    for row in rows:
+        assert row["label"] == ("1" if Path(row["path"]).parent.name == "fake" else "0")
     assert metrics["temperature"] > 0
     assert metrics["config"]["trainable"] == "head"
     assert metrics["accuracy_ci"][0] <= metrics["accuracy"] <= metrics["accuracy_ci"][1]

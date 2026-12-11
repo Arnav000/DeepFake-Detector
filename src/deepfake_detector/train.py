@@ -16,6 +16,7 @@ from deepfake_detector.evaluate import (
     fit_temperature,
     format_metrics,
     predict,
+    sample_paths,
     save_report,
     to_probs,
 )
@@ -131,7 +132,7 @@ def train_model(
         "temperature": temperature,
         "config": config,
     }
-    save_report(labels, probs, test, out_dir, uncalibrated_probs=raw_probs)
+    save_report(labels, probs, test, out_dir, uncalibrated_probs=raw_probs, paths=sample_paths(loaders["test"]))
     print(f"Test: {format_metrics(test)}")
     print(f"Report written to {out_dir}")
     return test
