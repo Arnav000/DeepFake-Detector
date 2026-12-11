@@ -6,17 +6,66 @@ Tells real face photos from GAN-generated ones. A ResNet50 pretrained on ImageNe
 
 Despite the repository name, this detects **fully generated faces**, not face swaps or edited video. See [Limitations](#limitations).
 
-<img width="2557" height="1457" alt="Streamlit app showing an uploaded face and its prediction" src="https://github.com/user-attachments/assets/ce71ed13-dc8f-4f87-a5f3-497896be6a57" />
-
-https://github.com/user-attachments/assets/ec5f2ba8-8f74-4ae3-a37b-e328d73da51a
+<img src="docs/app_generated.png" width="49%" alt="The app labelling a generated test face as likely generated, over 99%"> <img src="docs/app_borderline.png" width="49%" alt="The app declining to call a real photo scored at 56%">
 
 ## Results
 
-<!-- Paste results/results.md, results/experiments/summary.md and results/audit/audit.md here after running
-     them, and copy the plots you want to show into docs/. -->
-Not yet measured with the current training code. See [Experiments](#experiments) for how each table is produced.
+All numbers are for the dataset's `test/` split (10,000 real and 10,000 generated faces), scored once. Checkpoints and the calibration temperature are chosen on `valid/`. Trained on one RTX 4060 Laptop GPU.
 
-All numbers are for the dataset's `test/` split. Checkpoints and calibration are chosen on `valid/`.
+### Main model
+
+ResNet50 with `layer4` fine-tuned, full augmentation, all 100,000 training images, 10 epochs (about 45 minutes), seed 0.
+
+| Images | Accuracy | Precision | Recall | F1 | ROC-AUC | ECE |
+|---:|---:|---:|---:|---:|---:|---:|
+| 20,000 | 99.89% | 99.91% | 99.88% | 0.9989 | 1.0000 | 0.0007 |
+
+- 95% bootstrap interval for accuracy: 99.85% to 99.94%.
+- 21 mistakes: 9 real faces flagged as generated, 12 generated faces missed.
+- Calibration was already good. Temperature scaling (T = 1.21) leaves ECE below 0.001.
+
+<img src="docs/confusion_matrix.png" width="32%" alt="Confusion matrix"> <img src="docs/roc_curve.png" width="32%" alt="ROC curve"> <img src="docs/reliability.png" width="32%" alt="Reliability diagram before and after temperature scaling">
+
+### Is the test set clean?
+
+The [data audit](#experiments) checks two ways a score this high could be hollow.
+
+- **Near-duplicates across splits.** 2,297 of the 10,000 test fakes (23%) are near-copies of a training image: the same generated face with small pixel differences. Every confirmed copy except one is a generated face.
+- **Copies don't inflate the score.** The model catches 99.96% of test fakes that have a training copy and 99.86% of those that don't, and the 95% intervals overlap (99.87–100.00% against 99.78–99.94%). It is recognising generator traces, not memorising faces.
+- **No metadata shortcut.** Every image in every split is a 256×256 JPEG, and the average JPEG quantisation is identical across classes. A classifier on file size and JPEG settings alone reaches a test ROC-AUC of 0.55, where 0.5 is chance.
+
+Candidate copies are proposed by a 64-bit difference hash, then confirmed by mean pixel difference. Of the 29,236 hash matches, 6,960 paired a real face with a generated one and so can't be copies. The closest of those differs by 15.5 out of 255, and a pair counts as a copy below 10.
+
+### Ablations
+
+Each configuration trained on a random 20,000-image subset with seeds 0, 1 and 2. Mean ± standard deviation across seeds.
+
+| Config | Test accuracy | Test ROC-AUC | Best valid loss | ECE before → after calibration |
+|---|---:|---:|---:|---:|
+| Frequency-spectrum baseline | 62.49% | 0.6689 | n/a | 0.0155, not calibrated |
+| `head-only` (frozen backbone) | 84.23 ± 0.21% | 0.9235 ± 0.0007 | 0.3934 ± 0.0007 | 0.0928 → 0.0205 |
+| `no-augment` | 98.92 ± 0.08% | 0.9994 ± 0.0001 | 0.0284 ± 0.0026 | 0.0053 → 0.0027 |
+| `layer4` (default) | 99.29 ± 0.01% | 0.9997 ± 0.0000 | 0.0192 ± 0.0013 | 0.0023 → 0.0017 |
+| `no-jpeg-augment` | 99.37 ± 0.02% | 0.9998 ± 0.0000 | 0.0162 ± 0.0015 | 0.0022 → 0.0018 |
+| `full-finetune` | 99.76 ± 0.05% | 1.0000 ± 0.0000 | 0.0061 ± 0.0004 | 0.0011 → 0.0009 |
+
+What this shows:
+
+- **ImageNet features alone aren't enough.** A linear head on the frozen backbone reaches 84%. Fine-tuning `layer4` closes almost all of the gap, and fine-tuning everything adds another 0.5 points.
+- **There's no easy frequency artefact.** Real and generated faces have nearly identical average spectra (`docs/spectrum.png`), and the spectrum baseline reaches only 62%. The CNN is finding something subtler.
+- **Augmentation helps.** Removing it costs 0.4 points and makes the model less calibrated.
+- **JPEG augmentation is for robustness.** The test images are pristine dataset JPEGs, so it can't pay off here: removing it is 0.08 points better. It's kept because uploads are recompressed. Measuring that trade-off on recompressed test images is a natural next experiment.
+- **Seeds barely matter.** Standard deviations are 0.01 to 0.2 points.
+
+`full-finetune` is best on validation loss too. The main model still uses `layer4`, the cheaper setting; switching is a one-flag change (`--trainable all`).
+
+### Where it fails
+
+All 21 test mistakes of the main model, sorted by how wrong it was:
+
+<img src="docs/test_errors.jpg" alt="Grid of the 21 misclassified test faces, each labelled with its true class and predicted probability of being generated">
+
+The generated faces it misses are clean, photorealistic StyleGAN samples. The real photos it flags are mostly soft-focus or heavily retouched portraits, whose smooth skin resembles generated texture. This is a reading of 21 images, not a measured pattern.
 
 ## How it works
 
@@ -59,7 +108,7 @@ Train, then score the best checkpoint on `test/`:
 deepfake-train --data-dir data --epochs 10
 ```
 
-This writes `best_deepfake_model.pth` to the current folder, and the test report to `results/`: `results.md`, `metrics.json`, `confusion_matrix.png`, `roc_curve.png`, `reliability.png` and `history.json` (per-epoch numbers). `--trainable`, `--augment` and `--train-subset` select the ablation settings described under [Experiments](#experiments). Run `deepfake-train --help` for every option.
+This writes `best_deepfake_model.pth` to the current folder, and the test report to `results/`: `results.md`, `metrics.json`, `confusion_matrix.png`, `roc_curve.png`, `reliability.png`, `predictions.csv` (one row per test image) and `history.json` (per-epoch numbers). `--trainable`, `--augment` and `--train-subset` select the ablation settings described under [Experiments](#experiments). Run `deepfake-train --help` for every option.
 
 Score an existing checkpoint on any split:
 
@@ -83,7 +132,15 @@ Run these in order. Each writes Markdown you can paste into [Results](#results).
 deepfake-audit --data-dir data
 ```
 
-This writes `results/audit/`. It hashes every image (a 64-bit difference hash) and lists near-duplicates that appear in more than one split, since a test image that is also in training inflates the score. It also trains a classifier on file metadata alone (file size, resolution, format, JPEG quantisation). If that reaches a ROC-AUC well above 0.5, real and fake files differ in something other than the face, and the CNN may be using it.
+This writes `results/audit/`. It hashes every image (a 64-bit difference hash) to propose near-duplicates across splits, then confirms each candidate by its mean pixel difference. Real-vs-generated candidates can't be copies, so their pixel differences serve as a control for the threshold (`--pixel-threshold`, default 10 of 255). Confirmed copies go to `twins.csv`.
+
+It also trains a classifier on file metadata alone (file size, resolution, format, JPEG quantisation). If that reaches a ROC-AUC well above 0.5, real and fake files differ in something other than the face, and the CNN may be using it.
+
+After training, check whether copies inflate the score. This compares recall on test fakes that have a training copy against those that don't:
+
+```bash
+deepfake-audit --compare-predictions results/predictions.csv
+```
 
 **2. Baseline without deep learning:**
 
