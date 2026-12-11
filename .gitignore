@@ -16,3 +16,11 @@ __pycache__/
 
 # Jupyter
 .ipynb_checkpoints
+
+# Tooling
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Training output
+results/
