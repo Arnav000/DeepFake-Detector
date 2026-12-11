@@ -43,6 +43,15 @@ def fake_probability(crop):
     return prob if info["class_names"].index("fake") == 1 else 1 - prob
 
 
+def percent(prob):
+    """Round to whole percent, but never claim certainty the model can't have."""
+    if prob < 0.01:
+        return "under 1%"
+    if prob > 0.99:
+        return "over 99%"
+    return f"{prob:.0%}"
+
+
 def verdict(prob):
     if prob >= LIKELY_GENERATED_ABOVE:
         return "Likely generated"
@@ -94,14 +103,15 @@ with image_col:
     st.caption(f"What the model sees: the centre {IMAGE_SIZE} × {IMAGE_SIZE} px.{cropped_note}")
 with result_col:
     st.subheader(verdict(prob))
-    st.metric("Probability generated", f"{prob:.0%}")
+    st.metric("Probability generated", percent(prob))
     st.progress(prob)
     st.caption("0% means certainly real, 100% certainly generated.")
     if verdict(prob) == "Too close to call":
         st.write("The model can't separate this image from either class. Treat this as no answer.")
     else:
         st.write(
-            f"The probability is calibrated: of held-out images scored like this one, about {prob:.0%} were generated."
+            "The probability is calibrated: of held-out images scored like this one, "
+            f"about {percent(prob)} were generated."
         )
 
 with st.expander("About this model"):
