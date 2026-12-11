@@ -53,12 +53,19 @@ def train_transform(augment="full"):
     return transforms.Compose(steps)
 
 
+def center_crop():
+    """The square region the model sees, as a PIL image.
+
+    Scaling the short side and centre-cropping keeps faces in proportion. On the dataset's square
+    images it gives the same result as resizing straight to IMAGE_SIZE x IMAGE_SIZE.
+    """
+    return transforms.Compose([transforms.Resize(IMAGE_SIZE), transforms.CenterCrop(IMAGE_SIZE)])
+
+
+def to_model_input():
+    return transforms.Compose([transforms.ToTensor(), transforms.Normalize(IMAGENET_MEAN, IMAGENET_STD)])
+
+
 def eval_transform():
     """Deterministic preprocessing for validation, testing and the app."""
-    return transforms.Compose(
-        [
-            transforms.Resize((IMAGE_SIZE, IMAGE_SIZE)),
-            transforms.ToTensor(),
-            transforms.Normalize(IMAGENET_MEAN, IMAGENET_STD),
-        ]
-    )
+    return transforms.Compose([center_crop(), to_model_input()])

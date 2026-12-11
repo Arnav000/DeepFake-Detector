@@ -2,12 +2,17 @@ from pathlib import Path
 
 import streamlit as st
 import torch
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 from deepfake_detector.model import load_checkpoint
-from deepfake_detector.transforms import eval_transform
+from deepfake_detector.transforms import IMAGE_SIZE, center_crop, to_model_input
 
 CHECKPOINT = Path(__file__).resolve().parent / "best_deepfake_model.pth"
+# Calibrated probabilities between these bounds are reported as too close to call.
+LIKELY_REAL_BELOW = 0.3
+LIKELY_GENERATED_ABOVE = 0.7
+# Training faces are 256 px; much smaller uploads are upscaled into mostly made-up detail.
+MIN_RELIABLE_SIDE = 128
 
 st.set_page_config(page_title="Real or generated face?", layout="centered")
 
@@ -17,25 +22,43 @@ def load_model():
     return load_checkpoint(CHECKPOINT)
 
 
+def read_image(uploaded_file):
+    """Return the upload as an upright RGB image, or None if it can't be decoded."""
+    try:
+        with Image.open(uploaded_file) as img:
+            img = ImageOps.exif_transpose(img)  # phone photos store rotation as metadata
+            if img.mode in ("RGBA", "LA", "P"):
+                img = img.convert("RGBA")
+                background = Image.new("RGBA", img.size, (255, 255, 255, 255))
+                return Image.alpha_composite(background, img).convert("RGB")
+            return img.convert("RGB")
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
+        return None
+
+
+def fake_probability(crop):
+    with torch.no_grad():
+        logit = model(to_model_input()(crop).unsqueeze(0))
+    prob = torch.sigmoid(logit / info["temperature"]).item()
+    return prob if info["class_names"].index("fake") == 1 else 1 - prob
+
+
+def verdict(prob):
+    if prob >= LIKELY_GENERATED_ABOVE:
+        return "Likely generated"
+    if prob <= LIKELY_REAL_BELOW:
+        return "Likely real"
+    return "Too close to call"
+
+
 try:
     model, info = load_model()
 except FileNotFoundError:
-    st.error(f"No trained model at `{CHECKPOINT}`. Train one with `python -m deepfake_detector.train` first.")
+    st.error(f"No trained model at `{CHECKPOINT}`. Train one with `deepfake-train` first.")
     st.stop()
 except ValueError as err:
     st.error(str(err))
     st.stop()
-
-FAKE_INDEX = info["class_names"].index("fake")
-TEMPERATURE = info["temperature"]
-preprocess = eval_transform()
-
-
-def fake_probability(img):
-    with torch.no_grad():
-        prob = torch.sigmoid(model(preprocess(img).unsqueeze(0)) / TEMPERATURE).item()
-    return prob if FAKE_INDEX == 1 else 1 - prob
-
 
 st.title("Real or generated face?")
 st.write(
@@ -47,23 +70,47 @@ st.caption(
     "other generators, face swaps, group photos or images that aren't cropped to one face."
 )
 
-uploaded_file = st.file_uploader("Face image", type=["jpg", "jpeg", "png"])
+uploaded_file = st.file_uploader("Face image", type=["jpg", "jpeg", "png", "webp"])
 if uploaded_file is None:
     st.stop()
 
-try:
-    image = Image.open(uploaded_file).convert("RGB")
-except UnidentifiedImageError:
-    st.error("That file couldn't be read as an image.")
+image = read_image(uploaded_file)
+if image is None:
+    st.error("That file couldn't be read as an image. Try a JPEG or PNG.")
     st.stop()
+if min(image.size) < MIN_RELIABLE_SIDE:
+    st.warning(
+        f"This image is only {image.width} × {image.height} px. The model was trained on 256 px faces, "
+        "so treat the result as unreliable."
+    )
 
-prob = fake_probability(image)
-image_col, result_col = st.columns(2)
-image_col.image(image, width="stretch")
+crop = center_crop()(image)
+prob = fake_probability(crop)
+
+image_col, result_col = st.columns(2, gap="large")
+with image_col:
+    st.image(crop, width="stretch")
+    cropped_note = "" if image.width == image.height else " The edges of your image were cut off."
+    st.caption(f"What the model sees: the centre {IMAGE_SIZE} × {IMAGE_SIZE} px.{cropped_note}")
 with result_col:
-    if prob >= 0.5:
-        st.error("Likely generated")
-    else:
-        st.success("Likely real")
-    st.metric("Probability generated", f"{prob:.1%}")
+    st.subheader(verdict(prob))
+    st.metric("Probability generated", f"{prob:.0%}")
     st.progress(prob)
+    st.caption("0% means certainly real, 100% certainly generated.")
+    if verdict(prob) == "Too close to call":
+        st.write("The model can't separate this image from either class. Treat this as no answer.")
+    else:
+        st.write(
+            f"The probability is calibrated: of held-out images scored like this one, about {prob:.0%} were generated."
+        )
+
+with st.expander("About this model"):
+    config = info["config"]
+    st.markdown(
+        f"""
+- ResNet50 pretrained on ImageNet, fine-tuned layers: `{config.get("trainable", "layer4")}`
+- Training augmentation: `{config.get("augment", "full")}`, seed {config.get("seed", "n/a")}
+- Calibration temperature: {info["temperature"]:.3f}, fitted on the validation split
+- Verdicts: likely real below {LIKELY_REAL_BELOW:.0%}, likely generated above {LIKELY_GENERATED_ABOVE:.0%}
+"""
+    )
