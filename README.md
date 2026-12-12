@@ -116,6 +116,12 @@ Score an existing checkpoint on any split:
 deepfake-evaluate --data-dir data --split test --checkpoint best_deepfake_model.pth
 ```
 
+To skip training, download the trained model (94 MB, the main model in [Results](#results)) from the [v0.2.0 release](https://github.com/Arnav000/DeepFake-Detector/releases/tag/v0.2.0) into the repository root:
+
+```bash
+gh release download v0.2.0 --repo Arnav000/DeepFake-Detector --pattern best_deepfake_model.pth
+```
+
 Run the app from the repository root. It loads `best_deepfake_model.pth` from there:
 
 ```bash
