@@ -4,7 +4,7 @@
 
 Tells real face photos from GAN-generated ones. A ResNet50 pretrained on ImageNet is fine-tuned on the [140k Real and Fake Faces](https://www.kaggle.com/datasets/xhlulu/140k-real-and-fake-faces) dataset: real faces from NVIDIA's Flickr-Faces-HQ, generated faces from StyleGAN. A small Streamlit app runs the trained model on uploaded images.
 
-Despite the repository name, this detects **fully generated faces**, not face swaps or edited video. See [Limitations](#limitations).
+Despite the repository name, this detects **fully generated faces**, not face swaps or edited video. It is near-perfect on StyleGAN faces and **no better than chance on faces from diffusion models**; see [Does it work on other generators?](#does-it-work-on-other-generators) and [Limitations](#limitations).
 
 <img src="docs/app_generated.png" width="49%" alt="The app labelling a generated test face as likely generated, over 99%"> <img src="docs/app_borderline.png" width="49%" alt="The app declining to call a real photo scored at 56%">
 
@@ -67,6 +67,28 @@ All 21 test mistakes of the main model, sorted by how wrong it was:
 
 The generated faces it misses are clean, photorealistic StyleGAN samples. The real photos it flags are mostly soft-focus or heavily retouched portraits, whose smooth skin resembles generated texture. This is a reading of 21 images, not a measured pattern.
 
+### Does it work on other generators?
+
+No. The same model, unchanged, scored on 256×256 aligned face crops it never saw:
+
+| Source | Label | Images | Correct | Mean P(generated) | ROC-AUC vs original test |
+|---|---|---:|---:|---:|---:|
+| Original test (StyleGAN) | generated | 10,000 | 99.9% | 0.998 | 1.0000 |
+| Original test (FFHQ photos) | real | 10,000 | 99.9% | 0.001 | 1.0000 |
+| Stable Diffusion XL | generated | 6,602 | **0.2%** | 0.003 | **0.52** |
+| FLUX.1 | generated | 6,105 | **0.1%** | 0.002 | **0.52** |
+| CelebA-HQ photos | real | 4,911 | 99.9% | 0.001 | 1.0000 |
+
+Each ROC-AUC swaps one side of the original test: diffusion faces against the FFHQ test photos, CelebA-HQ photos against the StyleGAN test faces.
+
+- **Diffusion faces pass as real.** The model calls over 99.8% of them real, and its scores barely separate them from real photos (ROC-AUC 0.52, where 0.5 is chance).
+- **It isn't just flagging anything unfamiliar.** Real photos from a different collection (CelebA-HQ) are still classified correctly 99.9% of the time.
+- **It isn't the file format.** The external sets are PNG while the training data is JPEG. Saving 1,000 SDXL and 1,000 FLUX.1 faces as JPEG (quality 75) still leaves 98.9% and 99.7% of them called real (ROC-AUC 0.67 and 0.64).
+
+So the 99.89% measures how well the model recognises StyleGAN's fingerprints, not generated faces in general. Fixing that would mean training on several generators and holding one out to test on.
+
+The external faces come from BitMind's public Hugging Face datasets (one shard each of [SDXL](https://huggingface.co/datasets/bitmind/ffhq-256___stable-diffusion-xl-base-1.0_training_untransformed_faces), [FLUX.1](https://huggingface.co/datasets/bitmind/ffhq-256___FLUX.1-dev_training_faces) and [CelebA-HQ](https://huggingface.co/datasets/bitmind/celeb-a-hq_training_untransformed_faces)). They declare no licence, so no images from them are included here.
+
 ## How it works
 
 - **Model.** ResNet50 with its final layer replaced by dropout and a single output. Only the last residual block (`layer4`) and the new head are trained, with a 10x lower learning rate for `layer4`. The frozen layers stay in inference mode, so their BatchNorm statistics keep their ImageNet values.
@@ -77,7 +99,7 @@ The generated faces it misses are clean, photorealistic StyleGAN samples. The re
 
 ## Limitations
 
-- **One generator.** Every fake in the training data comes from StyleGAN. Faces from diffusion models or newer GANs look different at the pixel level, and accuracy on them is unknown and likely much lower.
+- **One generator.** Every fake in the training data comes from StyleGAN. On faces from Stable Diffusion XL and FLUX.1 the model is at chance and calls almost all of them real (see [above](#does-it-work-on-other-generators)). Don't use it on images from an unknown generator.
 - **Aligned face crops only.** Training images are tightly cropped, centred faces. Group photos, full-body shots, or faces at the edge of the frame are outside what the model has seen.
 - **Not a forensic tool.** The output is a probability from one classifier, not evidence. Don't use it to make decisions about real people.
 
@@ -122,11 +144,13 @@ To skip training, download the trained model (94 MB, the main model in [Results]
 gh release download v0.2.0 --repo Arnav000/DeepFake-Detector --pattern best_deepfake_model.pth
 ```
 
-Run the app from the repository root. It loads `best_deepfake_model.pth` from there:
+Run the app from the repository root. It loads `best_deepfake_model.pth` from there, and downloads the release model if the file is missing:
 
 ```bash
 streamlit run app.py
 ```
+
+To host it on [Streamlit Community Cloud](https://share.streamlit.io), create an app from this repository with `app.py` as the main file. Cloud installs `requirements.txt` (CPU-only PyTorch), and the app fetches the release model on first start, checking its SHA-256.
 
 ## Experiments
 
@@ -174,6 +198,16 @@ Each run lands in `results/experiments/<config>/seed<n>/`, and `summary.md` repo
 
 Every configuration is scored on the same `test/` split, so use the table to report differences, not to choose a configuration. Choose on the validation loss column.
 
+**4. Other generators.** Unpack a Hugging Face parquet shard of face crops into a folder (the image bytes are copied unchanged, since recompressing would alter the traces a detector uses), then score each folder against the original test split:
+
+```bash
+pip install -e ".[external]"
+deepfake-generalize extract sdxl.parquet data/external/sdxl
+deepfake-generalize score "SDXL=data/external/sdxl:fake" "CelebA-HQ photos=data/external/celebahq:real"
+```
+
+This writes `results/generalization/`. Include at least one real source from outside the training data as a control, so a drop on generated faces can't be explained by the model rejecting anything unfamiliar.
+
 ## Development
 
 ```bash
@@ -193,6 +227,7 @@ src/deepfake_detector/
   audit.py                     duplicate and metadata-shortcut checks (deepfake-audit)
   baseline.py                  frequency-spectrum logistic regression (deepfake-baseline)
   experiments.py               ablations across seeds (deepfake-experiments)
+  generalize.py                scoring on faces from other generators (deepfake-generalize)
 tests/                         pytest suite
 ```
 
