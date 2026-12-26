@@ -73,6 +73,12 @@ def percent(prob):
     return f"{prob:.0%}"
 
 
+def share_generated(prob):
+    """percent() for use in a sentence: "about 92%", but "over 99%" rather than "about over 99%"."""
+    text = percent(prob)
+    return f"about {text}" if text[0].isdigit() else text
+
+
 def verdict(prob):
     if prob >= LIKELY_GENERATED_ABOVE:
         return "Likely generated"
@@ -136,7 +142,7 @@ with result_col:
     else:
         st.write(
             "The probability is calibrated: of held-out images scored like this one, "
-            f"about {percent(prob)} were generated."
+            f"{share_generated(prob)} were generated."
         )
 
 with st.expander("About this model"):
