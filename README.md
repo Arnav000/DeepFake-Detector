@@ -2,6 +2,8 @@
 
 [![CI](https://github.com/Arnav000/DeepFake-Detector/actions/workflows/ci.yml/badge.svg)](https://github.com/Arnav000/DeepFake-Detector/actions/workflows/ci.yml)
 
+**[Live demo](https://deepfake-detector-000.streamlit.app/)**: recognises StyleGAN faces, but calls almost every SDXL or FLUX.1 face real. The app sleeps after 12 hours without visitors; if it's asleep, click the wake-up button and give it a few minutes to start.
+
 Tells real face photos from GAN-generated ones. A ResNet50 pretrained on ImageNet is fine-tuned on the [140k Real and Fake Faces](https://www.kaggle.com/datasets/xhlulu/140k-real-and-fake-faces) dataset: real faces from NVIDIA's Flickr-Faces-HQ, generated faces from StyleGAN. A small Streamlit app runs the trained model on uploaded images.
 
 Despite the repository name, this detects **fully generated faces**, not face swaps or edited video. It is near-perfect on StyleGAN faces and **no better than chance on faces from diffusion models**; see [Does it work on other generators?](#does-it-work-on-other-generators) and [Limitations](#limitations).
